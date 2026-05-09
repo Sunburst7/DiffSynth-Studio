@@ -2,6 +2,45 @@ from .base_pipeline import BasePipeline
 import torch
 
 
+def _direct_distill_progress_ids(pipe: BasePipeline, num_inference_steps, min_timestep_boundary=0.0, max_timestep_boundary=1.0):
+    pipe.scheduler.set_timesteps(1000)
+    reference_timesteps = pipe.scheduler.timesteps.clone()
+
+    total_steps = len(reference_timesteps)
+    start_id = min(max(int(min_timestep_boundary * total_steps), 0), total_steps - 1)
+    end_id = min(max(int(max_timestep_boundary * total_steps), start_id + 1), total_steps)
+    selected_timesteps = reference_timesteps[start_id:end_id]
+    timestep_max = selected_timesteps[0]
+    timestep_min = selected_timesteps[-1]
+
+    pipe.scheduler.set_timesteps(num_inference_steps)
+    progress_ids = [
+        progress_id
+        for progress_id, timestep in enumerate(pipe.scheduler.timesteps)
+        if timestep_min <= timestep <= timestep_max
+    ]
+    if len(progress_ids) == 0:
+        distances = (pipe.scheduler.timesteps[:, None] - selected_timesteps[None, :]).abs().amin(dim=1)
+        progress_ids = [int(torch.argmin(distances).item())]
+    return progress_ids
+
+
+def _direct_distill_segment_targets(pipe: BasePipeline, inputs, progress_ids):
+    noise = inputs["latents"]
+    if progress_ids[0] == 0:
+        start_latents = noise
+    else:
+        start_timestep = pipe.scheduler.timesteps[progress_ids[0]]
+        start_latents = pipe.scheduler.add_noise(inputs["input_latents"], noise, timestep=start_timestep)
+
+    if progress_ids[-1] + 1 >= len(pipe.scheduler.timesteps):
+        target_latents = inputs["input_latents"]
+    else:
+        end_timestep = pipe.scheduler.timesteps[progress_ids[-1] + 1]
+        target_latents = pipe.scheduler.add_noise(inputs["input_latents"], noise, timestep=end_timestep)
+    return start_latents, target_latents
+
+
 def FlowMatchSFTLoss(pipe: BasePipeline, **inputs):
     if "lora" in inputs:
         # Image-to-LoRA models need to load lora here.
@@ -64,14 +103,22 @@ def FlowMatchSFTAudioVideoLoss(pipe: BasePipeline, **inputs):
 
 
 def DirectDistillLoss(pipe: BasePipeline, **inputs):
-    pipe.scheduler.set_timesteps(inputs["num_inference_steps"])
+    progress_ids = _direct_distill_progress_ids(
+        pipe,
+        inputs["num_inference_steps"],
+        min_timestep_boundary=inputs.get("min_timestep_boundary", 0.0),
+        max_timestep_boundary=inputs.get("max_timestep_boundary", 1.0),
+    )
     pipe.scheduler.training = True
     models = {name: getattr(pipe, name) for name in pipe.in_iteration_models}
-    for progress_id, timestep in enumerate(pipe.scheduler.timesteps):
+    inputs = dict(inputs)
+    inputs["latents"], target_latents = _direct_distill_segment_targets(pipe, inputs, progress_ids)
+    for progress_id in progress_ids:
+        timestep = pipe.scheduler.timesteps[progress_id]
         timestep = timestep.unsqueeze(0).to(dtype=pipe.torch_dtype, device=pipe.device)
         noise_pred = pipe.model_fn(**models, **inputs, timestep=timestep, progress_id=progress_id)
         inputs["latents"] = pipe.step(pipe.scheduler, progress_id=progress_id, noise_pred=noise_pred, **inputs)
-    loss = torch.nn.functional.mse_loss(inputs["latents"].float(), inputs["input_latents"].float())
+    loss = torch.nn.functional.mse_loss(inputs["latents"].float(), target_latents.float())
     return loss
 
 
