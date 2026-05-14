@@ -1,8 +1,8 @@
-modelscope download --dataset DiffSynth-Studio/diffsynth_example_dataset --include "flux2/Template-KleinBase4B-ControlNet/*" --local_dir ./data/diffsynth_example_dataset
+# modelscope download --dataset DiffSynth-Studio/diffsynth_example_dataset --include "flux2/Template-KleinBase4B-ControlNet/*" --local_dir ./data/diffsynth_example_dataset
 
 accelerate launch examples/flux2/model_training/train.py \
-  --dataset_base_path data/diffsynth_example_dataset/flux2/Template-KleinBase4B-ControlNet \
-  --dataset_metadata_path data/diffsynth_example_dataset/flux2/Template-KleinBase4B-ControlNet/metadata.jsonl \
+  --dataset_base_path ../DiffSynth-Studio-Origin/diffsynth_example_dataset/flux2/Template-KleinBase4B-ControlNet \
+  --dataset_metadata_path ../DiffSynth-Studio-Origin/diffsynth_example_dataset/flux2/Template-KleinBase4B-ControlNet/metadata.jsonl \
   --extra_inputs "template_inputs" \
   --max_pixels 1048576 \
   --dataset_repeat 50 \

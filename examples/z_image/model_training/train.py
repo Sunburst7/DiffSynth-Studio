@@ -2,6 +2,7 @@ import torch, os, argparse, accelerate, copy
 from diffsynth.core import UnifiedDataset
 from diffsynth.pipelines.z_image import ZImagePipeline, ModelConfig
 from diffsynth.diffusion import *
+from torch.utils.tensorboard import SummaryWriter
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
 
 
@@ -144,6 +145,7 @@ if __name__ == "__main__":
         args.output_path,
         remove_prefix_in_ckpt=args.remove_prefix_in_ckpt,
     )
+    writer = SummaryWriter(os.path.join(args.output_path, "tensorboard")) if accelerator.is_main_process else None
     launcher_map = {
         "sft:data_process": launch_data_process_task,
         "direct_distill:data_process": launch_data_process_task,
@@ -153,4 +155,8 @@ if __name__ == "__main__":
         "direct_distill:train": launch_training_task,
         "trajectory_imitation": launch_training_task,
     }
-    launcher_map[args.task](accelerator, dataset, model, model_logger, args=args)
+    try:
+        launcher_map[args.task](accelerator, dataset, model, model_logger, writer=writer, args=args)
+    finally:
+        if writer is not None:
+            writer.close()

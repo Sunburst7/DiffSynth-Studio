@@ -10,6 +10,7 @@ def launch_training_task(
     dataset: torch.utils.data.Dataset,
     model: DiffusionTrainingModule,
     model_logger: ModelLogger,
+    writer = None,
     learning_rate: float = 1e-5,
     weight_decay: float = 1e-2,
     num_workers: int = 1,
@@ -41,6 +42,9 @@ def launch_training_task(
                 optimizer.step()
                 scheduler.step()
                 optimizer.zero_grad()
+                if writer is not None and accelerator.is_main_process:
+                    writer.add_scalar("train/loss", loss.detach().float().item(), model_logger.num_steps + 1)
+                    writer.add_scalar("train/lr", optimizer.param_groups[0]["lr"], model_logger.num_steps + 1)
                 model_logger.on_step_end(accelerator, model, save_steps, loss=loss)
         if save_steps is None:
             model_logger.on_epoch_end(accelerator, model, epoch_id)
